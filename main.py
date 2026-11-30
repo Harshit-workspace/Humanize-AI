@@ -1,3 +1,4 @@
+
 import threading
 import customtkinter as ctk
 import tkinter as tk
@@ -172,7 +173,7 @@ class HumanTextApp(ctk.CTk):
 
         ctk.CTkLabel(
             card,
-            text="Version 1.6",
+            text="Version 1.7",
             font=("Segoe UI", 11),
             text_color=MUTED
         ).pack(
@@ -559,7 +560,7 @@ class HumanTextApp(ctk.CTk):
 
         ctk.CTkLabel(
             self.sidebar,
-            text="Version 1.6",
+            text="Version 1.7",
             font=("Segoe UI", 11),
             text_color=MUTED
         ).pack(
@@ -847,12 +848,12 @@ class HumanTextApp(ctk.CTk):
 
             label = str(
                 record.get("prediction", "")
-            ).lower()
+            ).strip().lower()
 
-            if "ai" in label:
+            if label == "ai":
                 ai += 1
 
-            elif "human" in label:
+            elif label == "human":
                 human += 1
 
             if record.get("improved_text"):
@@ -1403,11 +1404,18 @@ class HumanTextApp(ctk.CTk):
 
         try:
 
+            user_id = (
+                self.current_user["id"]
+                if self.current_user
+                else None
+            )
+
             save_analysis(
                 text,
                 prediction,
                 score,
-                improved_text
+                improved_text,
+                user_id
             )
 
         except Exception as error:
@@ -1422,7 +1430,15 @@ class HumanTextApp(ctk.CTk):
 
         try:
 
-            return get_history()
+            user_id = (
+                self.current_user["id"]
+                if self.current_user
+                else None
+            )
+
+            return get_history(
+                user_id=user_id
+            )
 
         except Exception as error:
 
@@ -1489,6 +1505,11 @@ class HumanTextApp(ctk.CTk):
                 ""
             )
 
+            created_at = record.get(
+                "created_at",
+                ""
+            )
+
             ctk.CTkLabel(
                 card,
                 text=str(prediction),
@@ -1510,6 +1531,19 @@ class HumanTextApp(ctk.CTk):
                 padx=20,
                 pady=5
             )
+
+            if created_at:
+
+                ctk.CTkLabel(
+                    card,
+                    text=str(created_at),
+                    font=("Segoe UI", 11),
+                    text_color=MUTED
+                ).pack(
+                    anchor="w",
+                    padx=20,
+                    pady=5
+                )
 
             ctk.CTkLabel(
                 card,
