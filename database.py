@@ -1,30 +1,20 @@
+
 import sqlite3
 from pathlib import Path
 from datetime import datetime
 import hashlib
 import secrets
 
-
 DB_PATH = Path(__file__).with_name("humantext.db")
 
 
-# =========================================================
-# DATABASE CONNECTION
-# =========================================================
-
 def get_connection():
-
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
 
 
-# =========================================================
-# PASSWORD SECURITY
-# =========================================================
-
 def hash_password(password, salt=None):
-
     if salt is None:
         salt = secrets.token_hex(16)
 
@@ -38,86 +28,64 @@ def hash_password(password, salt=None):
     return salt, hashed
 
 
-def verify_password(password, salt, stored_hash):
-
-    _, calculated_hash = hash_password(
-        password,
-        salt
-    )
-
-    return secrets.compare_digest(
-        calculated_hash,
-        stored_hash
-    )
-
-
-# =========================================================
-# INITIALIZE DATABASE
-# =========================================================
-
 def initialize_database():
-
     with get_connection() as conn:
 
-        # Existing analysis table
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS analyses (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                original_text TEXT NOT NULL,
-                ai_probability REAL NOT NULL,
-                prediction TEXT NOT NULL,
-                rewritten_text TEXT,
-                created_at TEXT NOT NULL
-            )
-        """)
-
-        # New users table
         conn.execute("""
             CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                username TEXT NOT NULL UNIQUE,
-                email TEXT NOT NULL UNIQUE,
-                password_salt TEXT NOT NULL,
+                username TEXT UNIQUE NOT NULL,
+                salt TEXT NOT NULL,
                 password_hash TEXT NOT NULL,
                 created_at TEXT NOT NULL
             )
         """)
 
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS analyses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER,
+                original_text TEXT NOT NULL,
+                ai_probability REAL NOT NULL,
+                prediction TEXT NOT NULL,
+                rewritten_text TEXT,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id)
+            )
+        """)
+
+        # Upgrade an existing analyses table if needed
+        columns = [
+            row["name"]
+            for row in conn.execute(
+                "PRAGMA table_info(analyses)"
+            ).fetchall()
+        ]
+
+        if "user_id" not in columns:
+            conn.execute(
+                "ALTER TABLE analyses ADD COLUMN user_id INTEGER"
+            )
+
         conn.commit()
 
 
-# =========================================================
-# REGISTER USER
-# =========================================================
-
-def register_user(username, email, password):
-
+def register_user(username, password):
     username = username.strip()
-    email = email.strip().lower()
 
-    if not username or not email or not password:
-        return False, "All fields are required."
-
-    if len(username) < 3:
-        return False, "Username must be at least 3 characters."
-
-    if len(password) < 8:
-        return False, "Password must be at least 8 characters."
+    if not username or not password:
+        return False, "Username and password are required."
 
     salt, password_hash = hash_password(password)
 
     try:
-
         with get_connection() as conn:
-
             conn.execute("""
                 INSERT INTO users
-                (username, email, password_salt,
-                 password_hash, created_at)
-                VALUES (?, ?, ?, ?, ?)
+                (username, salt, password_hash, created_at)
+                VALUES (?, ?, ?, ?)
             """, (
                 username,
-                email,
                 salt,
                 password_hash,
                 datetime.now().isoformat(timespec="seconds")
@@ -128,87 +96,57 @@ def register_user(username, email, password):
         return True, "Account created successfully."
 
     except sqlite3.IntegrityError:
+        return False, "Username already exists."
 
-        return False, "Username or email already exists."
 
-
-# =========================================================
-# LOGIN USER
-# =========================================================
-
-def authenticate_user(username_or_email, password):
-
-    identifier = username_or_email.strip()
-
-    if not identifier or not password:
-        return False, None
+def authenticate_user(username, password):
+    username = username.strip()
 
     with get_connection() as conn:
-
         user = conn.execute("""
-            SELECT id, username, email,
-                   password_salt, password_hash
+            SELECT id, username, salt, password_hash
             FROM users
-            WHERE username = ? OR email = ?
-        """, (
-            identifier,
-            identifier.lower()
-        )).fetchone()
+            WHERE username = ?
+        """, (username,)).fetchone()
 
     if user is None:
-        return False, None
+        return None
 
-    valid = verify_password(
+    _, candidate_hash = hash_password(
         password,
-        user["password_salt"],
-        user["password_hash"]
+        user["salt"]
     )
 
-    if not valid:
-        return False, None
+    if secrets.compare_digest(
+        candidate_hash,
+        user["password_hash"]
+    ):
+        return {
+            "id": user["id"],
+            "username": user["username"]
+        }
 
-    return True, {
-        "id": user["id"],
-        "username": user["username"],
-        "email": user["email"]
-    }
+    return None
 
-
-# =========================================================
-# SAVE ANALYSIS
-# =========================================================
 
 def save_analysis(
     original_text,
+    ai_probability,
     prediction,
-    score,
-    rewritten_text=""
+    rewritten_text="",
+    user_id=None
 ):
-
-    # The redesigned main.py passes score as a percentage.
-    # Store it as a decimal probability in the database.
-
-    try:
-        probability = float(score) / 100.0
-    except (ValueError, TypeError):
-        probability = 0.0
-
-    probability = max(
-        0.0,
-        min(1.0, probability)
-    )
-
     with get_connection() as conn:
-
         conn.execute("""
             INSERT INTO analyses
-            (original_text, ai_probability, prediction,
-             rewritten_text, created_at)
-            VALUES (?, ?, ?, ?, ?)
+            (user_id, original_text, ai_probability,
+             prediction, rewritten_text, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
         """, (
+            user_id,
             original_text,
-            probability,
-            str(prediction),
+            float(ai_probability),
+            prediction,
             rewritten_text,
             datetime.now().isoformat(timespec="seconds")
         ))
@@ -216,47 +154,67 @@ def save_analysis(
         conn.commit()
 
 
-# =========================================================
-# GET HISTORY
-# =========================================================
-
-def get_history(limit=100):
-
+def get_history(limit=100, user_id=None):
     with get_connection() as conn:
 
-        rows = conn.execute("""
-            SELECT id, original_text, created_at,
-                   prediction, ai_probability,
-                   rewritten_text
+        if user_id is None:
+            rows = conn.execute("""
+                SELECT id, created_at, prediction,
+                       ai_probability, original_text,
+                       rewritten_text
+                FROM analyses
+                ORDER BY id DESC
+                LIMIT ?
+            """, (limit,)).fetchall()
+
+        else:
+            rows = conn.execute("""
+                SELECT id, created_at, prediction,
+                       ai_probability, original_text,
+                       rewritten_text
+                FROM analyses
+                WHERE user_id = ?
+                ORDER BY id DESC
+                LIMIT ?
+            """, (user_id, limit)).fetchall()
+
+        return [dict(row) for row in rows]
+
+
+def get_user_statistics(user_id):
+    with get_connection() as conn:
+
+        row = conn.execute("""
+            SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN prediction = 'AI' THEN 1 ELSE 0 END)
+                    AS ai_count,
+                SUM(CASE WHEN prediction = 'Human' THEN 1 ELSE 0 END)
+                    AS human_count
             FROM analyses
-            ORDER BY id DESC
-            LIMIT ?
-        """, (limit,)).fetchall()
+            WHERE user_id = ?
+        """, (user_id,)).fetchone()
 
-    return [
-        {
-            "id": row["id"],
-            "text": row["original_text"],
-            "created_at": row["created_at"],
-            "prediction": row["prediction"],
-            "score": round(row["ai_probability"] * 100, 2),
-            "improved_text": row["rewritten_text"] or ""
+        return {
+            "total": row["total"] or 0,
+            "ai_count": row["ai_count"] or 0,
+            "human_count": row["human_count"] or 0
         }
-        for row in rows
-    ]
 
 
-# =========================================================
-# DELETE HISTORY ITEM
-# =========================================================
-
-def delete_history_item(record_id):
-
+def delete_history_item(record_id, user_id=None):
     with get_connection() as conn:
 
-        conn.execute(
-            "DELETE FROM analyses WHERE id = ?",
-            (record_id,)
-        )
+        if user_id is None:
+            conn.execute(
+                "DELETE FROM analyses WHERE id = ?",
+                (record_id,)
+            )
+
+        else:
+            conn.execute("""
+                DELETE FROM analyses
+                WHERE id = ? AND user_id = ?
+            """, (record_id, user_id))
 
         conn.commit()
