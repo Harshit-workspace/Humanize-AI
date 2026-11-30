@@ -1,8 +1,7 @@
 import threading
 import customtkinter as ctk
 import tkinter as tk
-from tkinter import messagebox, filedialog
-import csv
+from tkinter import messagebox
 
 from detector import AIDetector
 from humanizer import humanize_text
@@ -12,12 +11,13 @@ from database import (
     initialize_database,
     save_analysis,
     get_history,
-    delete_history_item
+    register_user,
+    authenticate_user,
 )
 
 
 # =========================================================
-# CONFIGURATION
+# SETTINGS
 # =========================================================
 
 ctk.set_appearance_mode("dark")
@@ -25,7 +25,6 @@ ctk.set_default_color_theme("blue")
 
 BG = "#0B1120"
 SIDEBAR = "#111827"
-PANEL = "#172238"
 CARD = "#1C2940"
 BORDER = "#293852"
 ACCENT = "#3B82F6"
@@ -37,7 +36,7 @@ RED = "#F87171"
 
 
 # =========================================================
-# MAIN APPLICATION
+# APPLICATION
 # =========================================================
 
 class HumanTextApp(ctk.CTk):
@@ -49,23 +48,372 @@ class HumanTextApp(ctk.CTk):
         self.title("HumanText AI")
         self.geometry("1280x820")
         self.minsize(1050, 700)
-
         self.configure(fg_color=BG)
 
         initialize_database()
 
         self.detector = AIDetector()
-        self.history_data = []
+        self.current_user = None
+        self.nav_buttons = {}
 
-        self.create_layout()
-        self.show_dashboard()
+        self.show_login()
 
 
     # =====================================================
-    # LAYOUT
+    # LOGIN
     # =====================================================
 
-    def create_layout(self):
+    def show_login(self):
+
+        self.clear_window()
+
+        frame = ctk.CTkFrame(
+            self,
+            fg_color=BG
+        )
+
+        frame.pack(
+            fill="both",
+            expand=True
+        )
+
+        card = ctk.CTkFrame(
+            frame,
+            fg_color=CARD,
+            corner_radius=20,
+            border_width=1,
+            border_color=BORDER,
+            width=430
+        )
+
+        card.place(
+            relx=0.5,
+            rely=0.5,
+            anchor="center"
+        )
+
+        card.pack_propagate(False)
+        card.configure(height=510)
+
+        ctk.CTkLabel(
+            card,
+            text="HumanText AI",
+            font=("Segoe UI", 30, "bold"),
+            text_color=ACCENT
+        ).pack(
+            pady=(35, 5)
+        )
+
+        ctk.CTkLabel(
+            card,
+            text="Writing Intelligence",
+            font=("Segoe UI", 13),
+            text_color=MUTED
+        ).pack(
+            pady=(0, 25)
+        )
+
+        ctk.CTkLabel(
+            card,
+            text="Login to your account",
+            font=("Segoe UI", 19, "bold")
+        ).pack(
+            pady=10
+        )
+
+        self.login_username = ctk.CTkEntry(
+            card,
+            width=320,
+            height=45,
+            placeholder_text="Username or Email",
+            font=("Segoe UI", 14)
+        )
+
+        self.login_username.pack(
+            pady=10
+        )
+
+        self.login_password = ctk.CTkEntry(
+            card,
+            width=320,
+            height=45,
+            placeholder_text="Password",
+            show="*",
+            font=("Segoe UI", 14)
+        )
+
+        self.login_password.pack(
+            pady=10
+        )
+
+        ctk.CTkButton(
+            card,
+            text="Login",
+            width=320,
+            height=45,
+            corner_radius=10,
+            command=self.login
+        ).pack(
+            pady=(20, 10)
+        )
+
+        ctk.CTkButton(
+            card,
+            text="Create an Account",
+            width=320,
+            height=45,
+            corner_radius=10,
+            fg_color="#334155",
+            hover_color="#475569",
+            command=self.show_register
+        ).pack(
+            pady=10
+        )
+
+        ctk.CTkLabel(
+            card,
+            text="Version 1.6",
+            font=("Segoe UI", 11),
+            text_color=MUTED
+        ).pack(
+            pady=20
+        )
+
+        self.login_username.bind(
+            "<Return>",
+            lambda event: self.login()
+        )
+
+        self.login_password.bind(
+            "<Return>",
+            lambda event: self.login()
+        )
+
+
+    def login(self):
+
+        username = self.login_username.get().strip()
+        password = self.login_password.get()
+
+        if not username or not password:
+
+            messagebox.showwarning(
+                "Missing Information",
+                "Enter your username/email and password."
+            )
+
+            return
+
+        success, user = authenticate_user(
+            username,
+            password
+        )
+
+        if success:
+
+            self.current_user = user
+
+            self.show_dashboard()
+
+        else:
+
+            messagebox.showerror(
+                "Login Failed",
+                "Incorrect username/email or password."
+            )
+
+
+    # =====================================================
+    # REGISTER
+    # =====================================================
+
+    def show_register(self):
+
+        self.clear_window()
+
+        frame = ctk.CTkFrame(
+            self,
+            fg_color=BG
+        )
+
+        frame.pack(
+            fill="both",
+            expand=True
+        )
+
+        card = ctk.CTkFrame(
+            frame,
+            fg_color=CARD,
+            corner_radius=20,
+            border_width=1,
+            border_color=BORDER
+        )
+
+        card.place(
+            relx=0.5,
+            rely=0.5,
+            anchor="center"
+        )
+
+        ctk.CTkLabel(
+            card,
+            text="Create Account",
+            font=("Segoe UI", 27, "bold"),
+            text_color=ACCENT
+        ).pack(
+            pady=(30, 20)
+        )
+
+        self.reg_username = ctk.CTkEntry(
+            card,
+            width=350,
+            height=45,
+            placeholder_text="Username"
+        )
+
+        self.reg_username.pack(
+            padx=30,
+            pady=10
+        )
+
+        self.reg_email = ctk.CTkEntry(
+            card,
+            width=350,
+            height=45,
+            placeholder_text="Email"
+        )
+
+        self.reg_email.pack(
+            padx=30,
+            pady=10
+        )
+
+        self.reg_password = ctk.CTkEntry(
+            card,
+            width=350,
+            height=45,
+            placeholder_text="Password (minimum 8 characters)",
+            show="*"
+        )
+
+        self.reg_password.pack(
+            padx=30,
+            pady=10
+        )
+
+        self.reg_confirm = ctk.CTkEntry(
+            card,
+            width=350,
+            height=45,
+            placeholder_text="Confirm Password",
+            show="*"
+        )
+
+        self.reg_confirm.pack(
+            padx=30,
+            pady=10
+        )
+
+        ctk.CTkButton(
+            card,
+            text="Register",
+            width=350,
+            height=45,
+            command=self.register
+        ).pack(
+            padx=30,
+            pady=(20, 10)
+        )
+
+        ctk.CTkButton(
+            card,
+            text="Back to Login",
+            width=350,
+            height=40,
+            fg_color="#334155",
+            hover_color="#475569",
+            command=self.show_login
+        ).pack(
+            padx=30,
+            pady=(5, 25)
+        )
+
+
+    def register(self):
+
+        username = self.reg_username.get().strip()
+        email = self.reg_email.get().strip()
+        password = self.reg_password.get()
+        confirm = self.reg_confirm.get()
+
+        if not username or not email or not password or not confirm:
+
+            messagebox.showwarning(
+                "Missing Information",
+                "Please fill in all fields."
+            )
+
+            return
+
+        if password != confirm:
+
+            messagebox.showerror(
+                "Password Error",
+                "Passwords do not match."
+            )
+
+            return
+
+        if len(password) < 8:
+
+            messagebox.showerror(
+                "Password Error",
+                "Password must be at least 8 characters."
+            )
+
+            return
+
+        success, message = register_user(
+            username,
+            email,
+            password
+        )
+
+        if success:
+
+            messagebox.showinfo(
+                "Success",
+                "Account created successfully. You can now log in."
+            )
+
+            self.show_login()
+
+        else:
+
+            messagebox.showerror(
+                "Registration Error",
+                message
+            )
+
+
+    # =====================================================
+    # LOGOUT
+    # =====================================================
+
+    def logout(self):
+
+        self.current_user = None
+
+        self.show_login()
+
+
+    # =====================================================
+    # MAIN LAYOUT
+    # =====================================================
+
+    def show_dashboard(self):
+
+        self.clear_window()
 
         self.sidebar = ctk.CTkFrame(
             self,
@@ -95,51 +443,28 @@ class HumanTextApp(ctk.CTk):
 
         self.create_sidebar()
 
+        self.show_home()
 
-    # =====================================================
-    # SIDEBAR
-    # =====================================================
 
     def create_sidebar(self):
 
-        brand = ctk.CTkFrame(
-            self.sidebar,
-            fg_color="transparent"
-        )
-
-        brand.pack(
-            fill="x",
-            padx=20,
-            pady=(30, 25)
-        )
-
         ctk.CTkLabel(
-            brand,
+            self.sidebar,
             text="HumanText AI",
             font=("Segoe UI", 25, "bold"),
             text_color="#60A5FA"
         ).pack(
-            anchor="w"
+            padx=20,
+            pady=(30, 5)
         )
 
         ctk.CTkLabel(
-            brand,
+            self.sidebar,
             text="WRITING INTELLIGENCE",
             font=("Segoe UI", 10, "bold"),
             text_color=MUTED
         ).pack(
-            anchor="w",
-            pady=(5, 0)
-        )
-
-        ctk.CTkFrame(
-            self.sidebar,
-            height=1,
-            fg_color=BORDER
-        ).pack(
-            fill="x",
-            padx=20,
-            pady=10
+            pady=(0, 25)
         )
 
         ctk.CTkLabel(
@@ -150,11 +475,11 @@ class HumanTextApp(ctk.CTk):
         ).pack(
             anchor="w",
             padx=25,
-            pady=(15, 10)
+            pady=(10, 10)
         )
 
         navigation = [
-            ("Analytics Dashboard", self.show_dashboard),
+            ("Analytics Dashboard", self.show_home),
             ("AI Detector", self.show_detector),
             ("Humanizer", self.show_humanizer),
             ("History", self.show_history),
@@ -187,49 +512,64 @@ class HumanTextApp(ctk.CTk):
 
             self.nav_buttons[name] = button
 
-        bottom = ctk.CTkFrame(
-            self.sidebar,
-            fg_color="transparent"
-        )
-
-        bottom.pack(
-            side="bottom",
-            fill="x",
-            padx=20,
-            pady=20
-        )
-
         ctk.CTkFrame(
-            bottom,
+            self.sidebar,
             height=1,
             fg_color=BORDER
         ).pack(
             fill="x",
-            pady=(0, 15)
+            padx=20,
+            pady=15
         )
 
+        username = "User"
+
+        if self.current_user:
+
+            username = self.current_user.get(
+                "username",
+                "User"
+            )
+
         ctk.CTkLabel(
-            bottom,
-            text="HumanText AI",
-            font=("Segoe UI", 12, "bold"),
-            text_color=TEXT
+            self.sidebar,
+            text=f"Logged in as: {username}",
+            font=("Segoe UI", 12),
+            text_color=TEXT,
+            wraplength=200
         ).pack(
-            anchor="w"
+            anchor="w",
+            padx=20,
+            pady=5
+        )
+
+        ctk.CTkButton(
+            self.sidebar,
+            text="Log Out",
+            height=40,
+            fg_color="#334155",
+            hover_color="#475569",
+            command=self.logout
+        ).pack(
+            side="bottom",
+            padx=15,
+            pady=20,
+            fill="x"
         )
 
         ctk.CTkLabel(
-            bottom,
-            text="Version 1.5",
+            self.sidebar,
+            text="Version 1.6",
             font=("Segoe UI", 11),
             text_color=MUTED
         ).pack(
-            anchor="w",
-            pady=(3, 0)
+            side="bottom",
+            pady=(0, 5)
         )
 
 
     # =====================================================
-    # NAVIGATION
+    # UI HELPERS
     # =====================================================
 
     def update_navigation(self, active):
@@ -253,13 +593,15 @@ class HumanTextApp(ctk.CTk):
                 )
 
 
-    # =====================================================
-    # CONTENT HELPERS
-    # =====================================================
-
     def clear_content(self):
 
         for widget in self.content.winfo_children():
+            widget.destroy()
+
+
+    def clear_window(self):
+
+        for widget in self.winfo_children():
             widget.destroy()
 
 
@@ -311,9 +653,7 @@ class HumanTextApp(ctk.CTk):
 
         container = ctk.CTkScrollableFrame(
             self.content,
-            fg_color="transparent",
-            scrollbar_button_color="#334155",
-            scrollbar_button_hover_color="#475569"
+            fg_color="transparent"
         )
 
         container.pack(
@@ -330,11 +670,13 @@ class HumanTextApp(ctk.CTk):
     # DASHBOARD
     # =====================================================
 
-    def show_dashboard(self):
+    def show_home(self):
 
         self.clear_content()
 
-        self.update_navigation("Analytics Dashboard")
+        self.update_navigation(
+            "Analytics Dashboard"
+        )
 
         self.create_page_header(
             "Analytics Dashboard",
@@ -416,13 +758,12 @@ class HumanTextApp(ctk.CTk):
         ctk.CTkLabel(
             welcome,
             text=(
-                "Analyze text, improve clarity, review activity and "
-                "inspect your training dataset.\n\n"
-                "Use the sidebar to access the different tools."
+                "Analyze text, improve clarity, review activity "
+                "and inspect your training dataset."
             ),
             font=("Segoe UI", 14),
             text_color=MUTED,
-            justify="left"
+            wraplength=850
         ).pack(
             anchor="w",
             padx=25,
@@ -451,22 +792,21 @@ class HumanTextApp(ctk.CTk):
             pady=(20, 15)
         )
 
-        quick_buttons = ctk.CTkFrame(
+        buttons = ctk.CTkFrame(
             quick,
             fg_color="transparent"
         )
 
-        quick_buttons.pack(
+        buttons.pack(
             fill="x",
             padx=20,
             pady=(0, 20)
         )
 
         ctk.CTkButton(
-            quick_buttons,
+            buttons,
             text="Open AI Detector",
             height=42,
-            corner_radius=10,
             command=self.show_detector
         ).pack(
             side="left",
@@ -474,10 +814,9 @@ class HumanTextApp(ctk.CTk):
         )
 
         ctk.CTkButton(
-            quick_buttons,
+            buttons,
             text="Open Humanizer",
             height=42,
-            corner_radius=10,
             command=self.show_humanizer
         ).pack(
             side="left",
@@ -485,20 +824,15 @@ class HumanTextApp(ctk.CTk):
         )
 
         ctk.CTkButton(
-            quick_buttons,
+            buttons,
             text="Dataset Quality",
             height=42,
-            corner_radius=10,
             command=self.show_dataset_quality
         ).pack(
             side="left",
             padx=5
         )
 
-
-    # =====================================================
-    # DASHBOARD STATISTICS
-    # =====================================================
 
     def get_dashboard_stats(self):
 
@@ -511,20 +845,18 @@ class HumanTextApp(ctk.CTk):
 
         for record in records:
 
-            if isinstance(record, dict):
+            label = str(
+                record.get("prediction", "")
+            ).lower()
 
-                label = str(
-                    record.get("prediction", "")
-                ).lower()
+            if "ai" in label:
+                ai += 1
 
-                if "ai" in label:
-                    ai += 1
+            elif "human" in label:
+                human += 1
 
-                elif "human" in label:
-                    human += 1
-
-                if record.get("improved_text"):
-                    humanizer += 1
+            if record.get("improved_text"):
+                humanizer += 1
 
         return {
             "total": total,
@@ -535,14 +867,16 @@ class HumanTextApp(ctk.CTk):
 
 
     # =====================================================
-    # AI DETECTOR
+    # DETECTOR
     # =====================================================
 
     def show_detector(self):
 
         self.clear_content()
 
-        self.update_navigation("AI Detector")
+        self.update_navigation(
+            "AI Detector"
+        )
 
         self.create_page_header(
             "AI Detector",
@@ -551,54 +885,41 @@ class HumanTextApp(ctk.CTk):
 
         container = self.create_scroll_container()
 
-        input_card = self.create_card(container)
+        card = self.create_card(container)
 
-        input_card.pack(
+        card.pack(
             fill="x",
             padx=10,
             pady=10
         )
 
-        ctk.CTkLabel(
-            input_card,
-            text="Text Input",
-            font=("Segoe UI", 17, "bold"),
-            text_color=TEXT
-        ).pack(
-            anchor="w",
-            padx=20,
-            pady=(20, 10)
-        )
-
         self.detector_input = ctk.CTkTextbox(
-            input_card,
+            card,
             height=260,
-            font=("Segoe UI", 14),
-            corner_radius=10
+            font=("Segoe UI", 14)
         )
 
         self.detector_input.pack(
             fill="x",
             padx=20,
-            pady=10
+            pady=20
         )
 
         buttons = ctk.CTkFrame(
-            input_card,
+            card,
             fg_color="transparent"
         )
 
         buttons.pack(
             fill="x",
             padx=20,
-            pady=(10, 20)
+            pady=(0, 20)
         )
 
         ctk.CTkButton(
             buttons,
             text="Analyze Text",
             height=44,
-            corner_radius=10,
             command=self.analyze_text
         ).pack(
             side="left",
@@ -609,15 +930,15 @@ class HumanTextApp(ctk.CTk):
             buttons,
             text="Clear",
             height=44,
-            corner_radius=10,
             fg_color="#334155",
-            hover_color="#475569",
             command=self.clear_detector
         ).pack(
             side="left"
         )
 
-        self.detector_result = self.create_card(container)
+        self.detector_result = self.create_card(
+            container
+        )
 
         self.detector_result.pack(
             fill="x",
@@ -681,16 +1002,16 @@ class HumanTextApp(ctk.CTk):
 
         try:
 
-            ai_probability, prediction = self.detector.predict(text)
+            probability, prediction = self.detector.predict(text)
+
+            percentage = round(
+                float(probability) * 100,
+                1
+            )
 
             self.display_detector_result(
                 prediction,
-                ai_probability
-            )
-
-            percentage = round(
-                float(ai_probability) * 100,
-                1
+                percentage
             )
 
             self.add_history(
@@ -707,21 +1028,15 @@ class HumanTextApp(ctk.CTk):
             )
 
 
-    def display_detector_result(self, prediction, probability):
+    def display_detector_result(self, prediction, percentage):
 
         for widget in self.detector_result.winfo_children():
             widget.destroy()
 
-        percentage = round(
-            float(probability) * 100,
-            1
-        )
-
         ctk.CTkLabel(
             self.detector_result,
             text="Analysis Result",
-            font=("Segoe UI", 21, "bold"),
-            text_color=TEXT
+            font=("Segoe UI", 21, "bold")
         ).pack(
             pady=(25, 10)
         )
@@ -738,17 +1053,14 @@ class HumanTextApp(ctk.CTk):
         ctk.CTkLabel(
             self.detector_result,
             text=f"Model score: {percentage}%",
-            font=("Segoe UI", 18),
-            text_color=TEXT
+            font=("Segoe UI", 18)
         ).pack(
             pady=10
         )
 
         ctk.CTkLabel(
             self.detector_result,
-            text=(
-                "This is a model prediction, not proof of authorship."
-            ),
+            text="This is a model prediction, not proof of authorship.",
             font=("Segoe UI", 12),
             text_color=MUTED
         ).pack(
@@ -764,7 +1076,9 @@ class HumanTextApp(ctk.CTk):
 
         self.clear_content()
 
-        self.update_navigation("Humanizer")
+        self.update_navigation(
+            "Humanizer"
+        )
 
         self.create_page_header(
             "Humanizer",
@@ -784,8 +1098,7 @@ class HumanTextApp(ctk.CTk):
         ctk.CTkLabel(
             input_card,
             text="Original Text",
-            font=("Segoe UI", 17, "bold"),
-            text_color=TEXT
+            font=("Segoe UI", 17, "bold")
         ).pack(
             anchor="w",
             padx=20,
@@ -795,8 +1108,7 @@ class HumanTextApp(ctk.CTk):
         self.humanizer_input = ctk.CTkTextbox(
             input_card,
             height=220,
-            font=("Segoe UI", 14),
-            corner_radius=10
+            font=("Segoe UI", 14)
         )
 
         self.humanizer_input.pack(
@@ -819,8 +1131,7 @@ class HumanTextApp(ctk.CTk):
         ctk.CTkLabel(
             style_frame,
             text="Writing Style",
-            font=("Segoe UI", 13, "bold"),
-            text_color=TEXT
+            font=("Segoe UI", 13, "bold")
         ).pack(
             side="left",
             padx=(0, 15)
@@ -833,8 +1144,7 @@ class HumanTextApp(ctk.CTk):
                 "Casual",
                 "Academic",
                 "Professional"
-            ],
-            height=38
+            ]
         )
 
         self.humanizer_style.pack(
@@ -849,7 +1159,6 @@ class HumanTextApp(ctk.CTk):
             input_card,
             text="Improve Writing",
             height=45,
-            corner_radius=10,
             command=self.start_humanizer
         )
 
@@ -870,8 +1179,7 @@ class HumanTextApp(ctk.CTk):
         ctk.CTkLabel(
             output_card,
             text="Improved Text",
-            font=("Segoe UI", 17, "bold"),
-            text_color=TEXT
+            font=("Segoe UI", 17, "bold")
         ).pack(
             anchor="w",
             padx=20,
@@ -881,8 +1189,7 @@ class HumanTextApp(ctk.CTk):
         self.humanizer_output = ctk.CTkTextbox(
             output_card,
             height=220,
-            font=("Segoe UI", 14),
-            corner_radius=10
+            font=("Segoe UI", 14)
         )
 
         self.humanizer_output.pack(
@@ -906,7 +1213,6 @@ class HumanTextApp(ctk.CTk):
             buttons,
             text="Copy Improved Text",
             height=40,
-            corner_radius=10,
             command=self.copy_humanizer
         ).pack(
             side="left",
@@ -917,9 +1223,7 @@ class HumanTextApp(ctk.CTk):
             buttons,
             text="Clear All",
             height=40,
-            corner_radius=10,
             fg_color="#334155",
-            hover_color="#475569",
             command=self.clear_humanizer
         ).pack(
             side="left"
@@ -928,7 +1232,6 @@ class HumanTextApp(ctk.CTk):
         self.humanizer_status = ctk.CTkLabel(
             output_card,
             text="",
-            font=("Segoe UI", 12),
             text_color=MUTED
         )
 
@@ -963,7 +1266,7 @@ class HumanTextApp(ctk.CTk):
         )
 
         self.humanizer_status.configure(
-            text="Processing your text..."
+            text="Processing..."
         )
 
         threading.Thread(
@@ -1035,7 +1338,7 @@ class HumanTextApp(ctk.CTk):
         )
 
         self.humanizer_status.configure(
-            text="An error occurred."
+            text="Error occurred."
         )
 
         messagebox.showerror(
@@ -1098,15 +1401,6 @@ class HumanTextApp(ctk.CTk):
         improved_text=""
     ):
 
-        record = {
-            "text": text,
-            "prediction": prediction,
-            "score": score,
-            "improved_text": improved_text
-        }
-
-        self.history_data.append(record)
-
         try:
 
             save_analysis(
@@ -1116,32 +1410,37 @@ class HumanTextApp(ctk.CTk):
                 improved_text
             )
 
-        except Exception:
+        except Exception as error:
 
-            pass
+            print(
+                "Database save error:",
+                error
+            )
 
 
     def load_history(self):
 
         try:
 
-            records = get_history()
+            return get_history()
 
-            if records is not None:
-                return records
+        except Exception as error:
 
-        except Exception:
+            print(
+                "History error:",
+                error
+            )
 
-            pass
-
-        return self.history_data
+            return []
 
 
     def show_history(self):
 
         self.clear_content()
 
-        self.update_navigation("History")
+        self.update_navigation(
+            "History"
+        )
 
         self.create_page_header(
             "History",
@@ -1175,28 +1474,20 @@ class HumanTextApp(ctk.CTk):
                 pady=8
             )
 
-            if isinstance(record, dict):
+            prediction = record.get(
+                "prediction",
+                "Unknown"
+            )
 
-                text = record.get(
-                    "text",
-                    ""
-                )
+            text = record.get(
+                "text",
+                ""
+            )
 
-                prediction = record.get(
-                    "prediction",
-                    "Unknown"
-                )
-
-                score = record.get(
-                    "score",
-                    ""
-                )
-
-            else:
-
-                text = str(record)
-                prediction = "Unknown"
-                score = ""
+            score = record.get(
+                "score",
+                ""
+            )
 
             ctk.CTkLabel(
                 card,
@@ -1211,7 +1502,7 @@ class HumanTextApp(ctk.CTk):
 
             ctk.CTkLabel(
                 card,
-                text=f"Score: {score}",
+                text=f"Score: {score}%",
                 font=("Segoe UI", 12),
                 text_color=MUTED
             ).pack(
@@ -1224,8 +1515,7 @@ class HumanTextApp(ctk.CTk):
                 card,
                 text=str(text)[:500],
                 font=("Segoe UI", 13),
-                text_color=TEXT,
-                wraplength=900,
+                wraplength=850,
                 justify="left"
             ).pack(
                 anchor="w",
@@ -1242,7 +1532,9 @@ class HumanTextApp(ctk.CTk):
 
         self.clear_content()
 
-        self.update_navigation("Model Performance")
+        self.update_navigation(
+            "Model Performance"
+        )
 
         self.create_page_header(
             "Model Performance",
@@ -1271,52 +1563,17 @@ class HumanTextApp(ctk.CTk):
 
         for key, value in info.items():
 
-            row = ctk.CTkFrame(
+            ctk.CTkLabel(
                 card,
-                fg_color="transparent"
-            )
-
-            row.pack(
-                fill="x",
+                text=f"{key}: {value}",
+                font=("Segoe UI", 14),
+                text_color=TEXT,
+                wraplength=800
+            ).pack(
+                anchor="w",
                 padx=20,
                 pady=10
             )
-
-            ctk.CTkLabel(
-                row,
-                text=str(key),
-                font=("Segoe UI", 14, "bold"),
-                text_color=TEXT
-            ).pack(
-                side="left"
-            )
-
-            ctk.CTkLabel(
-                row,
-                text=str(value),
-                font=("Segoe UI", 14),
-                text_color=MUTED
-            ).pack(
-                side="right"
-            )
-
-        note = ctk.CTkLabel(
-            container,
-            text=(
-                "Model statistics depend on the dataset and evaluation "
-                "method. They do not establish the authorship of text."
-            ),
-            font=("Segoe UI", 12),
-            text_color=MUTED,
-            wraplength=850,
-            justify="left"
-        )
-
-        note.pack(
-            anchor="w",
-            padx=15,
-            pady=20
-        )
 
 
     # =====================================================
@@ -1327,7 +1584,9 @@ class HumanTextApp(ctk.CTk):
 
         self.clear_content()
 
-        self.update_navigation("Dataset Quality")
+        self.update_navigation(
+            "Dataset Quality"
+        )
 
         self.create_page_header(
             "Dataset Quality",
@@ -1351,14 +1610,7 @@ class HumanTextApp(ctk.CTk):
 
     def refresh_dataset_quality(self):
 
-        container = getattr(
-            self,
-            "dataset_quality_container",
-            None
-        )
-
-        if container is None:
-            return
+        container = self.dataset_quality_container
 
         for widget in container.winfo_children():
             widget.destroy()
@@ -1370,9 +1622,7 @@ class HumanTextApp(ctk.CTk):
             ctk.CTkLabel(
                 container,
                 text=report["error"],
-                font=("Segoe UI", 13),
-                text_color=RED,
-                wraplength=700
+                text_color=RED
             ).pack(
                 pady=20
             )
@@ -1388,7 +1638,7 @@ class HumanTextApp(ctk.CTk):
             ("Duplicate Texts", report["duplicates"]),
             ("Empty Texts", report["empty_texts"]),
             ("Missing Labels", report["missing_labels"]),
-            ("Invalid Labels", report["invalid_labels"]),
+            ("Invalid Labels", report["invalid_labels"])
         ]
 
         for index, (name, value) in enumerate(metrics):
@@ -1432,7 +1682,6 @@ class HumanTextApp(ctk.CTk):
             container,
             text="Refresh Dataset",
             height=42,
-            corner_radius=10,
             command=self.refresh_dataset_quality
         ).grid(
             row=3,
@@ -1442,29 +1691,10 @@ class HumanTextApp(ctk.CTk):
             sticky="w"
         )
 
-        ctk.CTkLabel(
-            container,
-            text=(
-                "These checks describe the CSV file; "
-                "they do not measure detector accuracy."
-            ),
-            font=("Segoe UI", 11),
-            text_color=MUTED,
-            wraplength=750,
-            justify="left"
-        ).grid(
-            row=4,
-            column=0,
-            columnspan=3,
-            sticky="w",
-            pady=5
-        )
 
-
-    # =====================================================
-    # RUN APPLICATION
-    # =====================================================
-
+# =========================================================
+# RUN
+# =========================================================
 
 if __name__ == "__main__":
 
