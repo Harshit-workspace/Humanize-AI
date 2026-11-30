@@ -1,4 +1,3 @@
-
 import sqlite3
 from pathlib import Path
 from datetime import datetime
@@ -14,7 +13,12 @@ def get_connection():
     return conn
 
 
+# =========================================================
+# PASSWORD HASHING
+# =========================================================
+
 def hash_password(password, salt=None):
+
     if salt is None:
         salt = secrets.token_hex(16)
 
@@ -28,6 +32,10 @@ def hash_password(password, salt=None):
     return salt, hashed
 
 
+# =========================================================
+# DATABASE INITIALIZATION
+# =========================================================
+
 def initialize_database():
 
     with get_connection() as conn:
@@ -36,9 +44,11 @@ def initialize_database():
             CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 username TEXT UNIQUE NOT NULL,
-                salt TEXT NOT NULL,
-                password_hash TEXT NOT NULL,
-                created_at TEXT NOT NULL
+                email TEXT,
+                salt TEXT,
+                password_salt TEXT,
+                password_hash TEXT,
+                created_at TEXT
             )
         """)
 
@@ -49,11 +59,11 @@ def initialize_database():
                 ai_probability REAL NOT NULL,
                 prediction TEXT NOT NULL,
                 rewritten_text TEXT,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                user_id INTEGER
             )
         """)
 
-        # Add email column to older user tables
         user_columns = [
             row["name"]
             for row in conn.execute(
@@ -66,7 +76,26 @@ def initialize_database():
                 "ALTER TABLE users ADD COLUMN email TEXT"
             )
 
-        # Add user_id to older analysis tables
+        if "salt" not in user_columns:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN salt TEXT"
+            )
+
+        if "password_salt" not in user_columns:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN password_salt TEXT"
+            )
+
+        if "password_hash" not in user_columns:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN password_hash TEXT"
+            )
+
+        if "created_at" not in user_columns:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN created_at TEXT"
+            )
+
         analysis_columns = [
             row["name"]
             for row in conn.execute(
@@ -81,6 +110,10 @@ def initialize_database():
 
         conn.commit()
 
+
+# =========================================================
+# REGISTER USER
+# =========================================================
 
 def register_user(username, email, password):
 
@@ -97,24 +130,55 @@ def register_user(username, email, password):
         with get_connection() as conn:
 
             existing = conn.execute("""
-                SELECT id FROM users
+                SELECT id
+                FROM users
                 WHERE username = ? OR email = ?
             """, (username, email)).fetchone()
 
             if existing:
                 return False, "Username or email already exists."
 
-            conn.execute("""
-                INSERT INTO users
-                (username, email, salt, password_hash, created_at)
-                VALUES (?, ?, ?, ?, ?)
-            """, (
-                username,
-                email,
-                salt,
-                password_hash,
-                datetime.now().isoformat(timespec="seconds")
-            ))
+            columns = [
+                row["name"]
+                for row in conn.execute(
+                    "PRAGMA table_info(users)"
+                ).fetchall()
+            ]
+
+            data = {}
+
+            if "username" in columns:
+                data["username"] = username
+
+            if "email" in columns:
+                data["email"] = email
+
+            if "salt" in columns:
+                data["salt"] = salt
+
+            if "password_salt" in columns:
+                data["password_salt"] = salt
+
+            if "password_hash" in columns:
+                data["password_hash"] = password_hash
+
+            if "created_at" in columns:
+                data["created_at"] = datetime.now().isoformat(
+                    timespec="seconds"
+                )
+
+            # Handle old databases that require a legacy password column.
+            if "password" in columns:
+                data["password"] = password
+
+            names = list(data.keys())
+            placeholders = ", ".join(["?"] * len(names))
+            column_names = ", ".join(names)
+
+            conn.execute(
+                f"INSERT INTO users ({column_names}) VALUES ({placeholders})",
+                tuple(data[name] for name in names)
+            )
 
             conn.commit()
 
@@ -124,6 +188,10 @@ def register_user(username, email, password):
         return False, str(error)
 
 
+# =========================================================
+# LOGIN
+# =========================================================
+
 def authenticate_user(username_or_email, password):
 
     username_or_email = username_or_email.strip()
@@ -131,7 +199,7 @@ def authenticate_user(username_or_email, password):
     with get_connection() as conn:
 
         user = conn.execute("""
-            SELECT id, username, email, salt, password_hash
+            SELECT *
             FROM users
             WHERE username = ? OR email = ?
         """, (
@@ -139,27 +207,130 @@ def authenticate_user(username_or_email, password):
             username_or_email
         )).fetchone()
 
-    if user is None:
-        return False, None
+        if user is None:
+            return False, None
 
-    _, candidate_hash = hash_password(
-        password,
-        user["salt"]
-    )
+        columns = user.keys()
 
-    if secrets.compare_digest(
-        candidate_hash,
-        user["password_hash"]
-    ):
+        stored_hash = (
+            user["password_hash"]
+            if "password_hash" in columns
+            else None
+        )
 
-        return True, {
-            "id": user["id"],
-            "username": user["username"],
-            "email": user["email"]
-        }
+        salt = None
+
+        if "salt" in columns and user["salt"]:
+            salt = user["salt"]
+
+        elif "password_salt" in columns and user["password_salt"]:
+            salt = user["password_salt"]
+
+        if salt and stored_hash:
+
+            _, candidate_hash = hash_password(
+                password,
+                salt
+            )
+
+            if secrets.compare_digest(
+                candidate_hash,
+                stored_hash
+            ):
+
+                return True, {
+                    "id": user["id"],
+                    "username": user["username"],
+                    "email": user["email"]
+                }
+
+        # Legacy SHA-256 support
+        if stored_hash and not salt:
+
+            legacy_hash = hashlib.sha256(
+                password.encode("utf-8")
+            ).hexdigest()
+
+            if secrets.compare_digest(
+                legacy_hash,
+                stored_hash
+            ):
+
+                new_salt, new_hash = hash_password(password)
+
+                if "salt" in columns:
+                    conn.execute("""
+                        UPDATE users
+                        SET salt = ?, password_hash = ?
+                        WHERE id = ?
+                    """, (
+                        new_salt,
+                        new_hash,
+                        user["id"]
+                    ))
+
+                elif "password_salt" in columns:
+                    conn.execute("""
+                        UPDATE users
+                        SET password_salt = ?, password_hash = ?
+                        WHERE id = ?
+                    """, (
+                        new_salt,
+                        new_hash,
+                        user["id"]
+                    ))
+
+                conn.commit()
+
+                return True, {
+                    "id": user["id"],
+                    "username": user["username"],
+                    "email": user["email"]
+                }
+
+        # Legacy plaintext support
+        if "password" in columns:
+
+            if user["password"] == password:
+
+                new_salt, new_hash = hash_password(password)
+
+                if "salt" in columns:
+                    conn.execute("""
+                        UPDATE users
+                        SET salt = ?, password_hash = ?
+                        WHERE id = ?
+                    """, (
+                        new_salt,
+                        new_hash,
+                        user["id"]
+                    ))
+
+                elif "password_salt" in columns:
+                    conn.execute("""
+                        UPDATE users
+                        SET password_salt = ?, password_hash = ?
+                        WHERE id = ?
+                    """, (
+                        new_salt,
+                        new_hash,
+                        user["id"]
+                    ))
+
+                conn.commit()
+
+                return True, {
+                    "id": user["id"],
+                    "username": user["username"],
+                    "email": user["email"]
+                }
 
     return False, None
 
+
+# =========================================================
+# SAVE ANALYSIS
+# =========================================================
 
 def save_analysis(
     original_text,
@@ -187,6 +358,10 @@ def save_analysis(
 
         conn.commit()
 
+
+# =========================================================
+# HISTORY
+# =========================================================
 
 def get_history(limit=100, user_id=None):
 
@@ -228,6 +403,10 @@ def get_history(limit=100, user_id=None):
         ]
 
 
+# =========================================================
+# USER STATISTICS
+# =========================================================
+
 def get_user_statistics(user_id):
 
     with get_connection() as conn:
@@ -249,6 +428,10 @@ def get_user_statistics(user_id):
             "human_count": row["human_count"] or 0
         }
 
+
+# =========================================================
+# DELETE HISTORY
+# =========================================================
 
 def delete_history_item(record_id, user_id=None):
 
