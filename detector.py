@@ -38,13 +38,19 @@ class AIDetector:
     def __init__(self):
 
         self.model = None
-
         self.training_count = 0
-
         self.metrics = {}
-
         self.classes = ["human", "ai"]
+        self.training_error = None
 
+        # Automatically train the model on startup
+        try:
+            self.train()
+            print("\nAI Detector model trained successfully!")
+
+        except Exception as error:
+            self.training_error = str(error)
+            print("\nAI Detector training failed:", error)
 
     # ======================================
     # TEXT PREPROCESSING
@@ -55,14 +61,9 @@ class AIDetector:
         if not isinstance(text, str):
             return ""
 
-        # Remove unnecessary whitespace
         text = re.sub(r"\s+", " ", text)
 
-        # Remove leading and trailing spaces
-        text = text.strip()
-
-        return text
-
+        return text.strip()
 
     # ======================================
     # LOAD TRAINING DATA
@@ -74,7 +75,6 @@ class AIDetector:
         labels = []
 
         if not DATA_PATH.exists():
-
             raise FileNotFoundError(
                 f"Training dataset not found: {DATA_PATH}"
             )
@@ -88,15 +88,11 @@ class AIDetector:
             reader = csv.DictReader(file)
 
             if not reader.fieldnames:
-
                 raise ValueError(
                     "Training CSV is empty or missing headers."
                 )
 
-            if not {"text", "label"}.issubset(
-                set(reader.fieldnames)
-            ):
-
+            if not {"text", "label"}.issubset(set(reader.fieldnames)):
                 raise ValueError(
                     "CSV must contain 'text' and 'label' columns."
                 )
@@ -119,12 +115,10 @@ class AIDetector:
                 if label not in ["human", "ai"]:
                     continue
 
-                # Avoid duplicate training examples
                 normalized_text = text.casefold()
 
                 if normalized_text in seen:
 
-                    # Exclude conflicting duplicate labels
                     if seen[normalized_text] != label:
                         seen[normalized_text] = None
 
@@ -132,22 +126,18 @@ class AIDetector:
 
                 seen[normalized_text] = label
 
-            # Keep only unambiguous examples
             for text_key, label in seen.items():
 
                 if label is not None:
-
                     texts.append(text_key)
                     labels.append(label)
 
         if not texts:
-
             raise ValueError(
                 "No valid training examples found in the CSV."
             )
 
         return texts, labels
-
 
     # ======================================
     # CREATE MACHINE LEARNING MODEL
@@ -159,46 +149,30 @@ class AIDetector:
 
             (
                 "tfidf",
-
                 TfidfVectorizer(
-
                     lowercase=True,
-
                     ngram_range=(1, 2),
-
                     max_features=30000,
-
                     sublinear_tf=True,
-
                     min_df=1,
-
                     max_df=0.98,
-
                     strip_accents="unicode",
-
                     token_pattern=r"(?u)\b\w\w+\b"
                 )
             ),
 
             (
                 "classifier",
-
                 LogisticRegression(
-
                     max_iter=1500,
-
                     class_weight="balanced",
-
                     C=1.0,
-
                     solver="liblinear",
-
                     random_state=42
                 )
             )
 
         ])
-
 
     # ======================================
     # TRAIN MODEL
@@ -211,41 +185,30 @@ class AIDetector:
         total_samples = len(texts)
 
         human_count = labels.count("human")
-
         ai_count = labels.count("ai")
 
-        # Check minimum dataset size
         if total_samples < MINIMUM_SAMPLES:
-
             raise ValueError(
                 f"At least {MINIMUM_SAMPLES} valid examples are required. "
                 f"Currently available: {total_samples}."
             )
 
-        # Check both classes
         if human_count == 0 or ai_count == 0:
-
             raise ValueError(
                 "Both human and AI examples are required."
             )
 
         if min(human_count, ai_count) < 2:
-
             raise ValueError(
                 "At least two examples per class are required."
             )
 
-        # Split data into training and testing
+        # Split data for evaluation
         X_train, X_test, y_train, y_test = train_test_split(
-
             texts,
-
             labels,
-
             test_size=0.33,
-
             random_state=42,
-
             stratify=labels
         )
 
@@ -257,17 +220,15 @@ class AIDetector:
             y_train
         )
 
-        # Predict unseen test examples
+        # Evaluate predictions
         predictions = evaluation_model.predict(X_test)
 
-        # Calculate confusion matrix
         tn, fp, fn, tp = confusion_matrix(
             y_test,
             predictions,
             labels=["human", "ai"]
         ).ravel()
 
-        # Calculate evaluation metrics
         self.metrics = {
 
             "accuracy": accuracy_score(
@@ -297,35 +258,27 @@ class AIDetector:
             ),
 
             "test_samples": len(y_test),
-
             "training_samples": len(y_train),
 
             "true_negative": int(tn),
-
             "false_positive": int(fp),
-
             "false_negative": int(fn),
-
             "true_positive": int(tp),
 
             "human_samples": human_count,
-
             "ai_samples": ai_count
         }
 
-        # Display evaluation results
+        # Display training information
         print("\n")
         print("=" * 45)
-        print("         HUMAN TEXT AI DETECTOR")
-        print("             MODEL EVALUATION")
+        print("       HUMAN TEXT AI DETECTOR")
+        print("           MODEL EVALUATION")
         print("=" * 45)
 
         print("\nDATASET INFORMATION")
-
         print("Total samples:", total_samples)
-
         print("Human samples:", human_count)
-
         print("AI samples:", ai_count)
 
         print("\nCLASSIFICATION REPORT")
@@ -366,18 +319,14 @@ class AIDetector:
         )
 
         print("\nCONFUSION MATRIX")
-
         print("True Negative:", tn)
-
         print("False Positive:", fp)
-
         print("False Negative:", fn)
-
         print("True Positive:", tp)
 
         print("=" * 45)
 
-        # Train final model using all available data
+        # Train final model using all available examples
         self.model = self.create_model()
 
         self.model.fit(
@@ -386,9 +335,9 @@ class AIDetector:
         )
 
         self.training_count = total_samples
+        self.training_error = None
 
         return self.metrics
-
 
     # ======================================
     # PREDICT TEXT
@@ -399,13 +348,13 @@ class AIDetector:
         if self.model is None:
 
             raise RuntimeError(
-                "Train the model first."
+                "Model training failed. Please check training_data.csv. "
+                + str(self.training_error)
             )
 
         text = self.preprocess_text(text)
 
         if not text:
-
             raise ValueError(
                 "Please enter some text."
             )
@@ -413,18 +362,15 @@ class AIDetector:
         word_count = len(text.split())
 
         if word_count < MINIMUM_WORDS:
-
             raise ValueError(
                 f"Please enter at least {MINIMUM_WORDS} words. "
                 f"Your text contains {word_count} words."
             )
 
-        # Get prediction probabilities
         probabilities = self.model.predict_proba(
             [text]
         )[0]
 
-        # Find AI class probability
         class_index = list(
             self.model.classes_
         ).index("ai")
@@ -433,18 +379,12 @@ class AIDetector:
             probabilities[class_index]
         )
 
-        # Classification threshold
         if ai_probability >= 0.5:
-
             prediction = "AI-like patterns"
-
         else:
-
             prediction = "Human-like patterns"
 
-        # Preserve existing return format
         return ai_probability, prediction
-
 
     # ======================================
     # GET MODEL INFORMATION
@@ -460,6 +400,7 @@ class AIDetector:
 
             "metrics": self.metrics.copy(),
 
-            "model_trained": self.model is not None
+            "model_trained": self.model is not None,
 
+            "training_error": self.training_error
         }
