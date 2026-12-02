@@ -1,5 +1,6 @@
 
 import threading
+import re
 import customtkinter as ctk
 import tkinter as tk
 from tkinter import messagebox
@@ -138,7 +139,7 @@ class HumanTextApp(ctk.CTk):
 
         ctk.CTkLabel(
             card,
-            text="Version 1.7",
+            text="Version 1.8",
             font=("Segoe UI", 11),
             text_color=MUTED
         ).pack(pady=20)
@@ -432,7 +433,7 @@ class HumanTextApp(ctk.CTk):
 
         ctk.CTkLabel(
             self.sidebar,
-            text="Version 1.7",
+            text="Version 1.8",
             font=("Segoe UI", 11),
             text_color=MUTED
         ).pack(side="bottom", pady=(0, 5))
@@ -884,6 +885,22 @@ class HumanTextApp(ctk.CTk):
             font=("Segoe UI", 14)
         )
         self.humanizer_input.pack(fill="x", padx=20, pady=10)
+        self.humanizer_input.bind(
+            "<KeyRelease>",
+            self.update_humanizer_statistics
+        )
+
+        self.original_stats_label = ctk.CTkLabel(
+            input_card,
+            text="Words: 0   Characters: 0   Sentences: 0   Paragraphs: 0   Reading time: 0 min",
+            font=("Segoe UI", 11),
+            text_color=MUTED
+        )
+        self.original_stats_label.pack(
+            anchor="w",
+            padx=20,
+            pady=(0, 12)
+        )
 
         style_frame = ctk.CTkFrame(
             input_card,
@@ -936,6 +953,34 @@ class HumanTextApp(ctk.CTk):
             font=("Segoe UI", 14)
         )
         self.humanizer_output.pack(fill="x", padx=20, pady=10)
+        self.humanizer_output.bind(
+            "<KeyRelease>",
+            self.update_humanizer_statistics
+        )
+
+        self.improved_stats_label = ctk.CTkLabel(
+            output_card,
+            text="Words: 0   Characters: 0   Sentences: 0   Paragraphs: 0   Reading time: 0 min",
+            font=("Segoe UI", 11),
+            text_color=MUTED
+        )
+        self.improved_stats_label.pack(
+            anchor="w",
+            padx=20,
+            pady=(0, 12)
+        )
+
+        self.comparison_label = ctk.CTkLabel(
+            output_card,
+            text="Word difference: 0",
+            font=("Segoe UI", 12, "bold"),
+            text_color=ACCENT
+        )
+        self.comparison_label.pack(
+            anchor="w",
+            padx=20,
+            pady=(0, 8)
+        )
 
         buttons = ctk.CTkFrame(
             output_card,
@@ -969,6 +1014,110 @@ class HumanTextApp(ctk.CTk):
             pady=(0, 15)
         )
 
+        self.update_humanizer_statistics()
+
+    # =====================================================
+    # LIVE WRITING STATISTICS
+    # =====================================================
+
+    def get_text_statistics(self, text):
+
+        cleaned = text.strip()
+
+        words = re.findall(
+            r"\b[\w’'-]+\b",
+            cleaned,
+            flags=re.UNICODE
+        )
+
+        sentences = len(
+            re.findall(r"[.!?]+(?:\s|$)", cleaned)
+        )
+
+        if cleaned and sentences == 0:
+            sentences = 1
+
+        paragraphs = len([
+            paragraph
+            for paragraph in re.split(r"\n\s*\n", cleaned)
+            if paragraph.strip()
+        ])
+
+        word_count = len(words)
+
+        # Estimated reading speed: 200 words per minute.
+        reading_minutes = (
+            max(1, (word_count + 199) // 200)
+            if word_count else 0
+        )
+
+        return {
+            "words": word_count,
+            "characters": len(cleaned),
+            "sentences": sentences,
+            "paragraphs": paragraphs,
+            "reading_minutes": reading_minutes
+        }
+
+    def format_statistics(self, stats):
+
+        return (
+            f"Words: {stats['words']}   "
+            f"Characters: {stats['characters']}   "
+            f"Sentences: {stats['sentences']}   "
+            f"Paragraphs: {stats['paragraphs']}   "
+            f"Reading time: {stats['reading_minutes']} min"
+        )
+
+    def update_humanizer_statistics(self, event=None):
+
+        if not hasattr(self, "humanizer_input"):
+            return
+
+        original = self.humanizer_input.get(
+            "1.0",
+            "end"
+        ).strip()
+
+        improved = self.humanizer_output.get(
+            "1.0",
+            "end"
+        ).strip()
+
+        original_stats = self.get_text_statistics(original)
+        improved_stats = self.get_text_statistics(improved)
+
+        self.original_stats_label.configure(
+            text=self.format_statistics(original_stats)
+        )
+
+        self.improved_stats_label.configure(
+            text=self.format_statistics(improved_stats)
+        )
+
+        difference = (
+            improved_stats["words"] - original_stats["words"]
+        )
+
+        if difference > 0:
+            difference_text = (
+                f"Word difference: +{difference} words"
+            )
+        elif difference < 0:
+            difference_text = (
+                f"Word difference: {difference} words"
+            )
+        else:
+            difference_text = "Word difference: 0 words"
+
+        self.comparison_label.configure(
+            text=difference_text
+        )
+
+    # =====================================================
+    # HUMANIZER PROCESSING
+    # =====================================================
+
     def start_humanizer(self):
 
         original = self.humanizer_input.get(
@@ -989,7 +1138,10 @@ class HumanTextApp(ctk.CTk):
             state="disabled",
             text="Processing..."
         )
-        self.humanizer_status.configure(text="Processing...")
+
+        self.humanizer_status.configure(
+            text="Processing..."
+        )
 
         threading.Thread(
             target=self.humanizer_worker,
@@ -1020,14 +1172,26 @@ class HumanTextApp(ctk.CTk):
 
     def show_humanizer_result(self, result, original):
 
-        self.humanizer_output.delete("1.0", "end")
-        self.humanizer_output.insert("1.0", str(result))
+        self.humanizer_output.delete(
+            "1.0",
+            "end"
+        )
+
+        self.humanizer_output.insert(
+            "1.0",
+            str(result)
+        )
+
+        self.update_humanizer_statistics()
 
         self.humanizer_button.configure(
             state="normal",
             text="Improve Writing"
         )
-        self.humanizer_status.configure(text="Finished.")
+
+        self.humanizer_status.configure(
+            text="Finished."
+        )
 
         self.add_history(
             original,
@@ -1042,7 +1206,10 @@ class HumanTextApp(ctk.CTk):
             state="normal",
             text="Improve Writing"
         )
-        self.humanizer_status.configure(text="Error occurred.")
+
+        self.humanizer_status.configure(
+            text="Error occurred."
+        )
 
         messagebox.showerror(
             "Humanizer Error",
@@ -1073,9 +1240,19 @@ class HumanTextApp(ctk.CTk):
 
     def clear_humanizer(self):
 
-        self.humanizer_input.delete("1.0", "end")
-        self.humanizer_output.delete("1.0", "end")
+        self.humanizer_input.delete(
+            "1.0",
+            "end"
+        )
+
+        self.humanizer_output.delete(
+            "1.0",
+            "end"
+        )
+
         self.humanizer_status.configure(text="")
+
+        self.update_humanizer_statistics()
 
     # =====================================================
     # HISTORY
@@ -1110,7 +1287,11 @@ class HumanTextApp(ctk.CTk):
             card = self.create_card(container)
             card.pack(fill="x", padx=10, pady=8)
 
-            prediction = record.get("prediction", "Unknown")
+            prediction = record.get(
+                "prediction",
+                "Unknown"
+            )
+
             text = record.get("text", "")
             score = record.get("score", "")
 
@@ -1119,14 +1300,22 @@ class HumanTextApp(ctk.CTk):
                 text=str(prediction),
                 font=("Segoe UI", 16, "bold"),
                 text_color=ACCENT
-            ).pack(anchor="w", padx=20, pady=(20, 5))
+            ).pack(
+                anchor="w",
+                padx=20,
+                pady=(20, 5)
+            )
 
             ctk.CTkLabel(
                 card,
                 text=f"Score: {score}%",
                 font=("Segoe UI", 12),
                 text_color=MUTED
-            ).pack(anchor="w", padx=20, pady=5)
+            ).pack(
+                anchor="w",
+                padx=20,
+                pady=5
+            )
 
             ctk.CTkLabel(
                 card,
@@ -1134,7 +1323,11 @@ class HumanTextApp(ctk.CTk):
                 font=("Segoe UI", 13),
                 wraplength=850,
                 justify="left"
-            ).pack(anchor="w", padx=20, pady=(5, 20))
+            ).pack(
+                anchor="w",
+                padx=20,
+                pady=(5, 20)
+            )
 
     # =====================================================
     # MODEL PERFORMANCE
@@ -1151,6 +1344,7 @@ class HumanTextApp(ctk.CTk):
         )
 
         container = self.create_scroll_container()
+
         card = self.create_card(container)
         card.pack(fill="x", padx=10, pady=10)
 
@@ -1167,7 +1361,11 @@ class HumanTextApp(ctk.CTk):
                 font=("Segoe UI", 14),
                 text_color=TEXT,
                 wraplength=800
-            ).pack(anchor="w", padx=20, pady=10)
+            ).pack(
+                anchor="w",
+                padx=20,
+                pady=10
+            )
 
     # =====================================================
     # DATASET QUALITY
@@ -1187,6 +1385,7 @@ class HumanTextApp(ctk.CTk):
             self.content,
             fg_color="transparent"
         )
+
         self.dataset_quality_container.pack(
             fill="both",
             expand=True,
@@ -1205,19 +1404,25 @@ class HumanTextApp(ctk.CTk):
 
         try:
             report = check_dataset()
+
         except Exception as error:
+
             ctk.CTkLabel(
                 container,
                 text=str(error),
                 text_color=RED
             ).pack(pady=20)
+
             return
 
         if not report or "error" in report:
 
             ctk.CTkLabel(
                 container,
-                text=report.get("error", "Could not read dataset."),
+                text=report.get(
+                    "error",
+                    "Could not read dataset."
+                ),
                 text_color=RED
             ).pack(pady=20)
 
@@ -1257,14 +1462,20 @@ class HumanTextApp(ctk.CTk):
                 text=name,
                 font=("Segoe UI", 12),
                 text_color=MUTED
-            ).pack(padx=15, pady=(16, 5))
+            ).pack(
+                padx=15,
+                pady=(16, 5)
+            )
 
             ctk.CTkLabel(
                 card,
                 text=str(value),
                 font=("Segoe UI", 23, "bold"),
                 text_color=ACCENT
-            ).pack(padx=15, pady=(0, 16))
+            ).pack(
+                padx=15,
+                pady=(0, 16)
+            )
 
         ctk.CTkButton(
             container,
