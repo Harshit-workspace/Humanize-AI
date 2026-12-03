@@ -1,12 +1,14 @@
 
 import csv
 import re
+import hashlib
 from pathlib import Path
+
+import joblib
 
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
-
 from sklearn.model_selection import train_test_split
 
 from sklearn.metrics import (
@@ -23,10 +25,20 @@ from sklearn.metrics import (
 # CONFIGURATION
 # ==========================================
 
-DATA_PATH = Path(__file__).with_name("training_data.csv")
+PROJECT_FOLDER = Path(__file__).parent
+
+EXPANDED_DATA_PATH = PROJECT_FOLDER / "expanded_training_data.csv"
+ORIGINAL_DATA_PATH = PROJECT_FOLDER / "training_data.csv"
+
+MODEL_PATH = PROJECT_FOLDER / "ai_detector_model.joblib"
 
 MINIMUM_WORDS = 30
 MINIMUM_SAMPLES = 10
+
+TEST_SIZE = 0.20
+RANDOM_STATE = 42
+
+MODEL_VERSION = 2
 
 
 # ==========================================
@@ -42,15 +54,29 @@ class AIDetector:
         self.metrics = {}
         self.classes = ["human", "ai"]
         self.training_error = None
+        self.dataset_path = None
 
-        # Automatically train the model on startup
         try:
-            self.train()
-            print("\nAI Detector model trained successfully!")
+
+            # Try loading the saved model first
+            if self.load_model():
+
+                print("\nSaved AI Detector model loaded successfully!")
+
+            else:
+
+                print("\nTraining AI Detector...")
+
+                self.train()
+
+                print("\nAI Detector model trained successfully!")
 
         except Exception as error:
+
             self.training_error = str(error)
-            print("\nAI Detector training failed:", error)
+
+            print("\nAI Detector initialization failed:")
+            print(error)
 
     # ======================================
     # TEXT PREPROCESSING
@@ -66,20 +92,55 @@ class AIDetector:
         return text.strip()
 
     # ======================================
+    # SELECT DATASET
+    # ======================================
+
+    def get_dataset_path(self):
+
+        if EXPANDED_DATA_PATH.exists():
+            return EXPANDED_DATA_PATH
+
+        if ORIGINAL_DATA_PATH.exists():
+            return ORIGINAL_DATA_PATH
+
+        raise FileNotFoundError(
+            "Neither expanded_training_data.csv nor "
+            "training_data.csv was found."
+        )
+
+    # ======================================
+    # DATASET FINGERPRINT
+    # ======================================
+
+    def get_dataset_fingerprint(self, path):
+
+        digest = hashlib.sha256()
+
+        with path.open("rb") as file:
+
+            for chunk in iter(
+                lambda: file.read(1024 * 1024),
+                b""
+            ):
+
+                digest.update(chunk)
+
+        return digest.hexdigest()
+
+    # ======================================
     # LOAD TRAINING DATA
     # ======================================
 
     def load_data(self):
 
+        path = self.get_dataset_path()
+
+        self.dataset_path = path
+
         texts = []
         labels = []
 
-        if not DATA_PATH.exists():
-            raise FileNotFoundError(
-                f"Training dataset not found: {DATA_PATH}"
-            )
-
-        with DATA_PATH.open(
+        with path.open(
             "r",
             encoding="utf-8-sig",
             newline=""
@@ -92,9 +153,12 @@ class AIDetector:
                     "Training CSV is empty or missing headers."
                 )
 
-            if not {"text", "label"}.issubset(set(reader.fieldnames)):
+            if not {"text", "label"}.issubset(
+                set(reader.fieldnames)
+            ):
+
                 raise ValueError(
-                    "CSV must contain 'text' and 'label' columns."
+                    "CSV must contain text and label columns."
                 )
 
             seen = {}
@@ -126,15 +190,16 @@ class AIDetector:
 
                 seen[normalized_text] = label
 
-            for text_key, label in seen.items():
+            for text, label in seen.items():
 
                 if label is not None:
-                    texts.append(text_key)
+
+                    texts.append(text)
                     labels.append(label)
 
         if not texts:
             raise ValueError(
-                "No valid training examples found in the CSV."
+                "No valid training examples found."
             )
 
         return texts, labels
@@ -168,11 +233,106 @@ class AIDetector:
                     class_weight="balanced",
                     C=1.0,
                     solver="liblinear",
-                    random_state=42
+                    random_state=RANDOM_STATE
                 )
             )
 
         ])
+
+    # ======================================
+    # SAVE TRAINED MODEL
+    # ======================================
+
+    def save_model(self, fingerprint):
+
+        if self.model is None:
+            raise RuntimeError(
+                "Cannot save an untrained model."
+            )
+
+        model_data = {
+
+            "model": self.model,
+
+            "metrics": self.metrics,
+
+            "training_count": self.training_count,
+
+            "dataset_fingerprint": fingerprint,
+
+            "dataset_path": self.dataset_path.name,
+
+            "model_version": MODEL_VERSION
+
+        }
+
+        joblib.dump(
+            model_data,
+            MODEL_PATH
+        )
+
+        print("\nModel saved successfully:")
+        print(MODEL_PATH)
+
+    # ======================================
+    # LOAD SAVED MODEL
+    # ======================================
+
+    def load_model(self):
+
+        if not MODEL_PATH.exists():
+            return False
+
+        try:
+
+            current_dataset = self.get_dataset_path()
+
+            current_fingerprint = (
+                self.get_dataset_fingerprint(current_dataset)
+            )
+
+            saved_data = joblib.load(MODEL_PATH)
+
+            if not isinstance(saved_data, dict):
+                return False
+
+            if saved_data.get("model_version") != MODEL_VERSION:
+                return False
+
+            if (
+                saved_data.get("dataset_fingerprint")
+                != current_fingerprint
+            ):
+
+                print("\nDataset changed. Model needs retraining.")
+
+                return False
+
+            saved_model = saved_data.get("model")
+
+            if saved_model is None:
+                return False
+
+            self.model = saved_model
+
+            self.metrics = saved_data.get("metrics", {})
+
+            self.training_count = saved_data.get(
+                "training_count", 0
+            )
+
+            self.dataset_path = current_dataset
+
+            self.training_error = None
+
+            return True
+
+        except Exception as error:
+
+            print("\nCould not load saved model:")
+            print(error)
+
+            return False
 
     # ======================================
     # TRAIN MODEL
@@ -188,31 +348,34 @@ class AIDetector:
         ai_count = labels.count("ai")
 
         if total_samples < MINIMUM_SAMPLES:
+
             raise ValueError(
-                f"At least {MINIMUM_SAMPLES} valid examples are required. "
-                f"Currently available: {total_samples}."
+                f"At least {MINIMUM_SAMPLES} examples are required. "
+                f"Found: {total_samples}"
             )
 
-        if human_count == 0 or ai_count == 0:
+        if human_count < 2 or ai_count < 2:
+
             raise ValueError(
-                "Both human and AI examples are required."
+                "Both human and AI classes need at least two examples."
             )
 
-        if min(human_count, ai_count) < 2:
-            raise ValueError(
-                "At least two examples per class are required."
-            )
-
-        # Split data for evaluation
+        # Create training and testing sets
         X_train, X_test, y_train, y_test = train_test_split(
+
             texts,
             labels,
-            test_size=0.33,
-            random_state=42,
+
+            test_size=TEST_SIZE,
+
+            random_state=RANDOM_STATE,
+
             stratify=labels
+
         )
 
-        # Train evaluation model
+        print("\nTraining evaluation model...")
+
         evaluation_model = self.create_model()
 
         evaluation_model.fit(
@@ -220,15 +383,21 @@ class AIDetector:
             y_train
         )
 
-        # Evaluate predictions
-        predictions = evaluation_model.predict(X_test)
+        predictions = evaluation_model.predict(
+            X_test
+        )
 
+        # Calculate confusion matrix
         tn, fp, fn, tp = confusion_matrix(
+
             y_test,
             predictions,
+
             labels=["human", "ai"]
+
         ).ravel()
 
+        # Calculate metrics
         self.metrics = {
 
             "accuracy": accuracy_score(
@@ -258,28 +427,45 @@ class AIDetector:
             ),
 
             "test_samples": len(y_test),
+
             "training_samples": len(y_train),
 
             "true_negative": int(tn),
+
             "false_positive": int(fp),
+
             "false_negative": int(fn),
+
             "true_positive": int(tp),
 
             "human_samples": human_count,
+
             "ai_samples": ai_count
+
         }
 
-        # Display training information
+        # Display evaluation report
         print("\n")
-        print("=" * 45)
+        print("=" * 50)
         print("       HUMAN TEXT AI DETECTOR")
         print("           MODEL EVALUATION")
-        print("=" * 45)
+        print("=" * 50)
 
         print("\nDATASET INFORMATION")
+
+        print("Dataset:", self.dataset_path.name)
+
         print("Total samples:", total_samples)
+
         print("Human samples:", human_count)
+
         print("AI samples:", ai_count)
+
+        print("\nTRAINING INFORMATION")
+
+        print("Training samples:", len(X_train))
+
+        print("Testing samples:", len(X_test))
 
         print("\nCLASSIFICATION REPORT")
 
@@ -292,7 +478,7 @@ class AIDetector:
             )
         )
 
-        print("PERFORMANCE METRICS")
+        print("\nPERFORMANCE METRICS")
 
         print(
             "Accuracy:",
@@ -319,14 +505,20 @@ class AIDetector:
         )
 
         print("\nCONFUSION MATRIX")
+
         print("True Negative:", tn)
+
         print("False Positive:", fp)
+
         print("False Negative:", fn)
+
         print("True Positive:", tp)
 
-        print("=" * 45)
+        print("=" * 50)
 
-        # Train final model using all available examples
+        # Train final model using all valid examples
+        print("\nTraining final model using all examples...")
+
         self.model = self.create_model()
 
         self.model.fit(
@@ -335,7 +527,15 @@ class AIDetector:
         )
 
         self.training_count = total_samples
+
         self.training_error = None
+
+        # Save model and dataset fingerprint
+        fingerprint = self.get_dataset_fingerprint(
+            self.dataset_path
+        )
+
+        self.save_model(fingerprint)
 
         return self.metrics
 
@@ -348,13 +548,14 @@ class AIDetector:
         if self.model is None:
 
             raise RuntimeError(
-                "Model training failed. Please check training_data.csv. "
+                "Model is not trained. "
                 + str(self.training_error)
             )
 
         text = self.preprocess_text(text)
 
         if not text:
+
             raise ValueError(
                 "Please enter some text."
             )
@@ -362,6 +563,7 @@ class AIDetector:
         word_count = len(text.split())
 
         if word_count < MINIMUM_WORDS:
+
             raise ValueError(
                 f"Please enter at least {MINIMUM_WORDS} words. "
                 f"Your text contains {word_count} words."
@@ -380,8 +582,11 @@ class AIDetector:
         )
 
         if ai_probability >= 0.5:
+
             prediction = "AI-like patterns"
+
         else:
+
             prediction = "Human-like patterns"
 
         return ai_probability, prediction
@@ -402,5 +607,14 @@ class AIDetector:
 
             "model_trained": self.model is not None,
 
-            "training_error": self.training_error
+            "training_error": self.training_error,
+
+            "dataset": (
+                self.dataset_path.name
+                if self.dataset_path
+                else None
+            ),
+
+            "model_saved": MODEL_PATH.exists()
+
         }
