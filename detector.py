@@ -9,7 +9,12 @@ import joblib
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
-from sklearn.model_selection import train_test_split
+
+from sklearn.model_selection import (
+    train_test_split,
+    StratifiedKFold,
+    cross_validate
+)
 
 from sklearn.metrics import (
     accuracy_score,
@@ -17,7 +22,8 @@ from sklearn.metrics import (
     recall_score,
     f1_score,
     classification_report,
-    confusion_matrix
+    confusion_matrix,
+    make_scorer
 )
 
 
@@ -37,8 +43,7 @@ MINIMUM_SAMPLES = 10
 
 TEST_SIZE = 0.20
 RANDOM_STATE = 42
-
-MODEL_VERSION = 2
+MODEL_VERSION = 3
 
 
 # ==========================================
@@ -58,7 +63,6 @@ class AIDetector:
 
         try:
 
-            # Try loading the saved model first
             if self.load_model():
 
                 print("\nSaved AI Detector model loaded successfully!")
@@ -128,7 +132,7 @@ class AIDetector:
         return digest.hexdigest()
 
     # ======================================
-    # LOAD TRAINING DATA
+    # LOAD DATASET
     # ======================================
 
     def load_data(self):
@@ -149,6 +153,7 @@ class AIDetector:
             reader = csv.DictReader(file)
 
             if not reader.fieldnames:
+
                 raise ValueError(
                     "Training CSV is empty or missing headers."
                 )
@@ -169,8 +174,8 @@ class AIDetector:
                     row.get("text", "")
                 )
 
-                label = row.get(
-                    "label", ""
+                label = str(
+                    row.get("label") or ""
                 ).strip().lower()
 
                 if not text:
@@ -198,6 +203,7 @@ class AIDetector:
                     labels.append(label)
 
         if not texts:
+
             raise ValueError(
                 "No valid training examples found."
             )
@@ -205,7 +211,7 @@ class AIDetector:
         return texts, labels
 
     # ======================================
-    # CREATE MACHINE LEARNING MODEL
+    # CREATE MODEL
     # ======================================
 
     def create_model(self):
@@ -240,12 +246,13 @@ class AIDetector:
         ])
 
     # ======================================
-    # SAVE TRAINED MODEL
+    # SAVE MODEL
     # ======================================
 
     def save_model(self, fingerprint):
 
         if self.model is None:
+
             raise RuntimeError(
                 "Cannot save an untrained model."
             )
@@ -253,29 +260,21 @@ class AIDetector:
         model_data = {
 
             "model": self.model,
-
             "metrics": self.metrics,
-
             "training_count": self.training_count,
-
             "dataset_fingerprint": fingerprint,
-
             "dataset_path": self.dataset_path.name,
-
             "model_version": MODEL_VERSION
 
         }
 
-        joblib.dump(
-            model_data,
-            MODEL_PATH
-        )
+        joblib.dump(model_data, MODEL_PATH)
 
         print("\nModel saved successfully:")
         print(MODEL_PATH)
 
     # ======================================
-    # LOAD SAVED MODEL
+    # LOAD MODEL
     # ======================================
 
     def load_model(self):
@@ -304,7 +303,7 @@ class AIDetector:
                 != current_fingerprint
             ):
 
-                print("\nDataset changed. Model needs retraining.")
+                print("\nDataset changed. Retraining model.")
 
                 return False
 
@@ -335,6 +334,81 @@ class AIDetector:
             return False
 
     # ======================================
+    # CROSS VALIDATION
+    # ======================================
+
+    def evaluate_cross_validation(self, texts, labels):
+
+        class_counts = {
+            label: labels.count(label)
+            for label in ["human", "ai"]
+        }
+
+        folds = min(5, min(class_counts.values()))
+
+        if folds < 2:
+
+            raise ValueError(
+                "Not enough examples for cross-validation."
+            )
+
+        cv = StratifiedKFold(
+            n_splits=folds,
+            shuffle=True,
+            random_state=RANDOM_STATE
+        )
+
+        scoring = {
+
+            "accuracy": "accuracy",
+
+            "precision": make_scorer(
+                precision_score,
+                pos_label="ai",
+                zero_division=0
+            ),
+
+            "recall": make_scorer(
+                recall_score,
+                pos_label="ai",
+                zero_division=0
+            ),
+
+            "f1": make_scorer(
+                f1_score,
+                pos_label="ai",
+                zero_division=0
+            )
+
+        }
+
+        results = cross_validate(
+            self.create_model(),
+            texts,
+            labels,
+            cv=cv,
+            scoring=scoring,
+            return_train_score=False,
+            n_jobs=-1
+        )
+
+        cv_metrics = {}
+
+        for metric in scoring:
+
+            scores = results["test_" + metric]
+
+            cv_metrics[metric] = float(scores.mean())
+
+            cv_metrics[metric + "_std"] = float(
+                scores.std()
+            )
+
+        cv_metrics["folds"] = folds
+
+        return cv_metrics
+
+    # ======================================
     # TRAIN MODEL
     # ======================================
 
@@ -354,117 +428,129 @@ class AIDetector:
                 f"Found: {total_samples}"
             )
 
-        if human_count < 2 or ai_count < 2:
+        if human_count < 5 or ai_count < 5:
 
             raise ValueError(
-                "Both human and AI classes need at least two examples."
+                "At least five examples from each class "
+                "are required for reliable evaluation."
             )
 
-        # Create training and testing sets
-        X_train, X_test, y_train, y_test = train_test_split(
+        # ----------------------------------
+        # HOLDOUT TRAINING AND TESTING
+        # ----------------------------------
 
+        X_train, X_test, y_train, y_test = train_test_split(
             texts,
             labels,
-
             test_size=TEST_SIZE,
-
             random_state=RANDOM_STATE,
-
             stratify=labels
-
         )
 
-        print("\nTraining evaluation model...")
+        print("\nRunning 5-fold cross-validation...")
+
+        cv_metrics = self.evaluate_cross_validation(
+            texts,
+            labels
+        )
+
+        print("\nTraining holdout evaluation model...")
 
         evaluation_model = self.create_model()
 
-        evaluation_model.fit(
-            X_train,
-            y_train
-        )
+        evaluation_model.fit(X_train, y_train)
 
-        predictions = evaluation_model.predict(
-            X_test
-        )
+        predictions = evaluation_model.predict(X_test)
 
-        # Calculate confusion matrix
         tn, fp, fn, tp = confusion_matrix(
-
             y_test,
             predictions,
-
             labels=["human", "ai"]
-
         ).ravel()
 
-        # Calculate metrics
+        # ----------------------------------
+        # HOLDOUT METRICS
+        # ----------------------------------
+
         self.metrics = {
 
-            "accuracy": accuracy_score(
-                y_test,
-                predictions
+            "accuracy": float(
+                accuracy_score(y_test, predictions)
             ),
 
-            "precision": precision_score(
-                y_test,
-                predictions,
-                pos_label="ai",
-                zero_division=0
+            "precision": float(
+                precision_score(
+                    y_test,
+                    predictions,
+                    pos_label="ai",
+                    zero_division=0
+                )
             ),
 
-            "recall": recall_score(
-                y_test,
-                predictions,
-                pos_label="ai",
-                zero_division=0
+            "recall": float(
+                recall_score(
+                    y_test,
+                    predictions,
+                    pos_label="ai",
+                    zero_division=0
+                )
             ),
 
-            "f1_score": f1_score(
-                y_test,
-                predictions,
-                pos_label="ai",
-                zero_division=0
+            "f1_score": float(
+                f1_score(
+                    y_test,
+                    predictions,
+                    pos_label="ai",
+                    zero_division=0
+                )
             ),
 
             "test_samples": len(y_test),
-
             "training_samples": len(y_train),
 
             "true_negative": int(tn),
-
             "false_positive": int(fp),
-
             "false_negative": int(fn),
-
             "true_positive": int(tp),
 
             "human_samples": human_count,
+            "ai_samples": ai_count,
 
-            "ai_samples": ai_count
+            "cv_accuracy": cv_metrics["accuracy"],
+            "cv_accuracy_std": cv_metrics["accuracy_std"],
+
+            "cv_precision": cv_metrics["precision"],
+            "cv_precision_std": cv_metrics["precision_std"],
+
+            "cv_recall": cv_metrics["recall"],
+            "cv_recall_std": cv_metrics["recall_std"],
+
+            "cv_f1_score": cv_metrics["f1"],
+            "cv_f1_score_std": cv_metrics["f1_std"],
+
+            "cv_folds": cv_metrics["folds"]
 
         }
 
-        # Display evaluation report
-        print("\n")
-        print("=" * 50)
-        print("       HUMAN TEXT AI DETECTOR")
-        print("           MODEL EVALUATION")
-        print("=" * 50)
+        # ----------------------------------
+        # DISPLAY RESULTS
+        # ----------------------------------
+
+        print("\n" + "=" * 55)
+        print("          HUMAN TEXT AI DETECTOR")
+        print("              MODEL EVALUATION")
+        print("=" * 55)
 
         print("\nDATASET INFORMATION")
 
         print("Dataset:", self.dataset_path.name)
-
         print("Total samples:", total_samples)
-
         print("Human samples:", human_count)
-
         print("AI samples:", ai_count)
 
-        print("\nTRAINING INFORMATION")
+        print("\nHOLDOUT EVALUATION")
 
         print("Training samples:", len(X_train))
-
         print("Testing samples:", len(X_test))
 
         print("\nCLASSIFICATION REPORT")
@@ -478,59 +564,64 @@ class AIDetector:
             )
         )
 
-        print("\nPERFORMANCE METRICS")
+        print("\nHOLDOUT PERFORMANCE")
 
-        print(
-            "Accuracy:",
-            round(self.metrics["accuracy"] * 100, 2),
-            "%"
-        )
+        for name in [
+            "accuracy",
+            "precision",
+            "recall",
+            "f1_score"
+        ]:
 
-        print(
-            "Precision:",
-            round(self.metrics["precision"] * 100, 2),
-            "%"
-        )
+            print(
+                name.upper() + ":",
+                round(self.metrics[name] * 100, 2),
+                "%"
+            )
 
-        print(
-            "Recall:",
-            round(self.metrics["recall"] * 100, 2),
-            "%"
-        )
+        print("\nCROSS-VALIDATION RESULTS")
 
-        print(
-            "F1 Score:",
-            round(self.metrics["f1_score"] * 100, 2),
-            "%"
-        )
+        for name in [
+            "accuracy",
+            "precision",
+            "recall",
+            "f1_score"
+        ]:
+
+            mean = cv_metrics[name]
+            std = cv_metrics[name + "_std"]
+
+            print(
+                name.upper() + ":",
+                round(mean * 100, 2),
+                "% (+/-",
+                round(std * 100, 2),
+                "%)"
+            )
 
         print("\nCONFUSION MATRIX")
 
         print("True Negative:", tn)
-
         print("False Positive:", fp)
-
         print("False Negative:", fn)
-
         print("True Positive:", tp)
 
-        print("=" * 50)
+        print("=" * 55)
 
-        # Train final model using all valid examples
+        # ----------------------------------
+        # TRAIN FINAL MODEL ON ALL DATA
+        # ----------------------------------
+
         print("\nTraining final model using all examples...")
 
         self.model = self.create_model()
 
-        self.model.fit(
-            texts,
-            labels
-        )
+        self.model.fit(texts, labels)
 
         self.training_count = total_samples
 
         self.training_error = None
 
-        # Save model and dataset fingerprint
         fingerprint = self.get_dataset_fingerprint(
             self.dataset_path
         )
@@ -569,9 +660,7 @@ class AIDetector:
                 f"Your text contains {word_count} words."
             )
 
-        probabilities = self.model.predict_proba(
-            [text]
-        )[0]
+        probabilities = self.model.predict_proba([text])[0]
 
         class_index = list(
             self.model.classes_
@@ -600,6 +689,8 @@ class AIDetector:
         return {
 
             "model_name": "TF-IDF + Logistic Regression",
+
+            "model_version": MODEL_VERSION,
 
             "training_samples": self.training_count,
 
